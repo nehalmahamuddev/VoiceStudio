@@ -516,6 +516,21 @@ def _rocm_requires_dxg_detection(version: object) -> bool:
         return True
 
 
+def _torch_xpu_version(torch) -> str | None:
+    """Return the XPU build tag when ``torch`` is an Intel XPU build, else None."""
+    try:
+        version = getattr(torch, "version", None)
+        xpu = getattr(version, "xpu", None)
+        if xpu:
+            return str(xpu)
+        raw = str(getattr(torch, "__version__", "") or "")
+        if "+xpu" in raw:
+            return "xpu"
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
 def _unusable_gpu_note(torch, gpus) -> str | None:
     """Note for the commonest silent-CPU host: hardware the torch build cannot
     drive. ``None`` when no discrete GPU is known or torch can drive it."""
@@ -526,10 +541,17 @@ def _unusable_gpu_note(torch, gpus) -> str | None:
         cuda = getattr(torch.version, "cuda", None)
     except Exception:  # noqa: BLE001
         hip = cuda = None
-    gpu = pick_for_build(tuple(gpus or ()), "rocm" if hip else "cuda" if cuda else "cpu")
+    xpu = _torch_xpu_version(torch) if not hip and not cuda else None
+    build_kind = "rocm" if hip else ("cuda" if cuda else ("xpu" if xpu else "cpu"))
+    gpu = pick_for_build(tuple(gpus or ()), build_kind)
     if gpu is None:
         return None
-    build = f"ROCm {hip}" if hip else (f"CUDA {cuda}" if cuda else "CPU-only")
+    build = (
+        f"ROCm {hip}" if hip
+        else f"CUDA {cuda}" if cuda
+        else (f"Intel XPU ({xpu})" if xpu and xpu != "xpu" else "Intel XPU") if xpu
+        else "CPU-only"
+    )
     return f"{gpu.name} ({gpu.vendor.upper()}) {UNUSABLE_GPU_MARKER}: this is a {build} PyTorch build"
 
 
@@ -573,6 +595,18 @@ def why_no_gpu(torch, gpus=None) -> tuple[str, ...]:
         return ()
 
     if not hip and not cuda:
+        xpu = _torch_xpu_version(torch)
+        if xpu:
+            try:
+                xpu_ok = hasattr(torch, "xpu") and bool(torch.xpu.is_available())
+            except Exception:  # noqa: BLE001
+                xpu_ok = False
+            if not xpu_ok:
+                return (
+                    "this is an Intel XPU PyTorch build but no XPU device was found — "
+                    "update the Intel graphics driver (and on Linux verify /dev/dri "
+                    "permissions and the Intel Level Zero runtime)",
+                )
         # A build with no GPU support compiled in. Deliberately silent: this
         # is also every macOS wheel (MPS is probed separately, below) and
         # every CPU Docker image, so a note here would fire on hosts that are
@@ -956,7 +990,18 @@ def _probe() -> HostCaps:
                 except Exception:
                     # XPU present but unnamed — family classification still holds.
                     pass
-            notes.append("XPU VRAM not queried (unreliable across IPEX versions)")
+            xpu_vram_queried = False
+            if not vram_gb and hasattr(torch.xpu, "get_device_properties"):
+                try:
+                    props = torch.xpu.get_device_properties(0)
+                    total_mem = float(getattr(props, "total_memory", 0.0) or 0.0)
+                    if total_mem > 0:
+                        vram_gb = total_mem / (1024 ** 3)
+                        xpu_vram_queried = True
+                except Exception:
+                    pass
+            if not xpu_vram_queried and not vram_gb:
+                notes.append("XPU VRAM not queried (unreliable across IPEX versions)")
     except Exception:
         # XPU probe failed — no usable XPU on this host.
         pass

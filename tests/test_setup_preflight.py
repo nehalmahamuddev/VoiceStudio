@@ -155,7 +155,7 @@ def test_preflight_device_summary(client):
         "os", "arch", "gpu_vendor", "gpu_backend", "gpu_available",
         "gpu_driver", "gpu_device_name", "ram_gb", "disk_free_gb",
     }
-    assert d["gpu_backend"] in {"cuda", "rocm", "mps", "cpu"}
+    assert d["gpu_backend"] in {"cuda", "rocm", "xpu", "mps", "cpu"}
     assert d["gpu_vendor"] in {"nvidia", "amd", "apple", "intel", "unknown", "none"}
     # #21: canonical-probe family + VRAM joined the device summary.
     assert d["gpu_family"] in {"cuda", "rocm", "mps", "xpu", "npu", "cpu"}

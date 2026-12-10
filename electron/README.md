@@ -91,9 +91,10 @@ bun run setup:api
 ```
 
 Set the variant to `cuda` for an undetected NVIDIA GPU or a GPU-enabled
-container, or opt into `rocm` on Linux. Source setup also honors
-`OMNIVOICE_DEVICE=cpu` unless an explicit wheel variant overrides it. The
-Settings device selection still controls where inference runs.
+container, `xpu` for an Intel Arc GPU on Linux/Windows x64 (also auto-detected
+when no NVIDIA driver is present), or opt into `rocm` on Linux/Windows. Source
+setup also honors `OMNIVOICE_DEVICE=cpu` unless an explicit wheel variant
+overrides it. The Settings device selection still controls where inference runs.
 
 For direct uv use on Linux/Windows x64, choose the locked CPU graph with
 `uv sync --no-group cuda --group cpu`, then launch commands with

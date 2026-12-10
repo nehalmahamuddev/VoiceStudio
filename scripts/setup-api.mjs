@@ -49,7 +49,11 @@ export async function setupApi({
       `Windows ROCm requires Windows x64 Python ${windowsRocmPythonVersion(rocmRecipe)} ` +
         `(${rocmRecipe.python.abi}).`,
     );
-  const environment = windowsRocm ? { ...env, OMNIVOICE_TORCH_VARIANT: "rocm" } : env;
+  const environment = windowsRocm
+    ? { ...env, OMNIVOICE_TORCH_VARIANT: "rocm" }
+    : variant === "xpu"
+      ? { ...env, OMNIVOICE_TORCH_VARIANT: "xpu" }
+      : env;
   // The matched torch stack has no native Windows ARM64 torchaudio wheel.
   const pythonArgs = windowsRocm
     ? ["--python", windowsRocmPythonRequest(rocmRecipe)]

@@ -75,7 +75,9 @@ def _check_device() -> dict:
     gpu_name = ""
     try:
         import torch
-        if torch.cuda.is_available():
+        if device.startswith("xpu") and hasattr(torch, "xpu") and torch.xpu.is_available():
+            gpu_name = torch.xpu.get_device_name(0)
+        elif torch.cuda.is_available():
             gpu_name = torch.cuda.get_device_name(0)
     except Exception:
         pass

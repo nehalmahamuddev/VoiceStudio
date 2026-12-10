@@ -1,4 +1,4 @@
-export type TorchVariant = 'auto' | 'cpu' | 'cuda' | 'rocm';
+export type TorchVariant = 'auto' | 'cpu' | 'cuda' | 'rocm' | 'xpu';
 export type SelectedTorchVariant = Exclude<TorchVariant, 'auto'> | 'native';
 export function nvidiaDriverPresent(
   platform?: NodeJS.Platform,
@@ -17,6 +17,7 @@ export function selectTorchVariant(options?: {
   platform?: NodeJS.Platform;
   arch?: string;
   nvidiaAvailable?: () => Promise<boolean>;
+  intelXpuAvailable?: () => Promise<boolean>;
 }): Promise<SelectedTorchVariant>;
 export function torchSyncArgs(variant: SelectedTorchVariant): string[];
 export function cudaOnlyPackages(lockText: string): string[];
@@ -48,3 +49,52 @@ export function legacyNvidiaCard(options?: {
   run?: (command: string, args: string[], options: object) => string;
   cache?: boolean;
 }): LegacyNvidiaResult;
+export interface IntelXpuResult {
+  supported: boolean;
+  gpu?: string;
+  reason: string;
+}
+export function intelXpuDriverPresent(
+  platform?: NodeJS.Platform,
+  exists?: (path: string) => boolean,
+  env?: NodeJS.ProcessEnv,
+): boolean;
+export function parseIntelXpuWindowsRegistry(
+  matchingOut: string,
+  descOut: string,
+  memOut: string,
+): IntelXpuResult;
+export function detectIntelXpuLinux(
+  drmRoot?: string,
+  fs?: {
+    readdir?: (path: string) => string[];
+    readFile?: (path: string, encoding: string) => string;
+    realpath?: (path: string) => string;
+  },
+): IntelXpuResult;
+export function primeIntelXpuProbe(options?: {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  exists?: (path: string) => boolean;
+  run?: (
+    command: string,
+    args: string[],
+    options: object,
+    callback: (error: Error | null, stdout: string) => void,
+  ) => unknown;
+  cache?: boolean;
+}): Promise<IntelXpuResult>;
+export function resetIntelXpuProbe(): void;
+export function intelXpuCard(options?: {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  exists?: (path: string) => boolean;
+  run?: (command: string, args: string[], options: object) => string;
+  cache?: boolean;
+}): IntelXpuResult;
+export function hasIntelXpuGpu(options?: {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  exists?: (path: string) => boolean;
+  run?: typeof import('node:child_process').execFile;
+}): Promise<boolean>;

@@ -123,3 +123,26 @@ def test_electron_legacy_cuda_pins_match_project_constraints():
         name: f"{constraints[name]}+cu126" for name in STACK
     }
     assert _typescript_assignment("LEGACY_CUDA_INDEX") == "https://download.pytorch.org/whl/cu126"
+
+
+def test_xpu_pins_and_indexes_match_project_constraints():
+    """Intel XPU overlay pins stay locked to pyproject.toml across Electron, setup.py, and sidecars."""
+    constraints = _constraints()
+    expected_full = {name: f"{constraints[name]}+xpu" for name in STACK}
+
+    electron_pins = _pin_map(_typescript_assignment("XPU_TORCH_PINS"))
+    assert {name: electron_pins.get(name) for name in STACK} == expected_full
+
+    setup_pins = _pin_map(_python_assignment(ROOT / "scripts/setup.py", "XPU_TORCH_PINS"))
+    assert {name: setup_pins.get(name) for name in STACK} == expected_full
+
+    sidecar_pins = _pin_map(_python_assignment(ROOT / "backend/core/torch_indexes.py", "XPU_TORCH_PINS"))
+    assert sidecar_pins
+    assert {name: f"{constraints[name]}+xpu" for name in sidecar_pins} == sidecar_pins
+
+    assert (
+        _typescript_assignment("XPU_TORCH_INDEX")
+        == _python_assignment(ROOT / "scripts/setup.py", "XPU_TORCH_INDEX")
+        == _python_assignment(ROOT / "backend/core/torch_indexes.py", "PYTORCH_XPU_INDEX_URL")
+        == "https://download.pytorch.org/whl/xpu"
+    )

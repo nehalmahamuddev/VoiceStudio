@@ -49,6 +49,8 @@ UNUSABLE_GPU_STATES = frozenset({
     "nvidia_cpu_build",
     "nvidia_cuda_unavailable",
     "nvidia_rocm_build",
+    "intel_cpu_build",
+    "intel_xpu_unavailable",
     "intel_unsupported",
     "kernels_missing",
     "kernels_missing_legacy",
@@ -67,6 +69,8 @@ _OPTIONS: dict[str, tuple[str, ...]] = {
     "amd_rocm_no_device:linux": ("rocm_device_access",),
     "nvidia_cpu_build": ("reinstall_cuda_torch",),
     "nvidia_cuda_unavailable": ("update_nvidia_driver",),
+    "intel_cpu_build": ("reinstall_xpu_torch", "vulkan_engines"),
+    "intel_xpu_unavailable": ("update_intel_driver", "vulkan_engines"),
     # The wheel is right, the card's architecture is not in it: a driver
     # update cannot add the missing kernels, so it is not offered (#3067).
     "kernels_missing": ("install_matching_torch",),
@@ -89,17 +93,20 @@ def _legacy_nvidia_card(caps: HostCaps) -> bool:
 
 
 def torch_build() -> dict[str, Any]:
-    """``{"kind": "cuda"|"rocm"|"cpu"|"unknown", "version": ...}`` — metadata only."""
+    """``{"kind": "cuda"|"rocm"|"xpu"|"cpu"|"unknown", "version": ...}`` — metadata only."""
     try:
         import torch
 
         hip = getattr(torch.version, "hip", None)
         cuda = getattr(torch.version, "cuda", None)
-        kind = "rocm" if hip else ("cuda" if cuda else "cpu")
+        xpu = getattr(torch.version, "xpu", None)
+        version = str(getattr(torch, "__version__", "") or "") or None
+        is_xpu = bool(xpu) or (version is not None and "+xpu" in version)
+        kind = "rocm" if hip else ("cuda" if cuda else ("xpu" if is_xpu else "cpu"))
         return {
             "kind": kind,
-            "version": str(getattr(torch, "__version__", "") or "") or None,
-            "runtime": hip or cuda or None,
+            "version": version,
+            "runtime": hip or cuda or (str(xpu) if xpu else ("xpu" if is_xpu else None)),
         }
     except Exception:  # noqa: BLE001 - diagnostics never raise
         return {"kind": "unknown", "version": None, "runtime": None}
@@ -171,6 +178,9 @@ def classify_host(
             "unknown": "nvidia_cpu_build",
             "rocm": "nvidia_rocm_build",
         }.get(str(kind), "nvidia_cuda_unavailable")
+        return code, {"gpu": card.name, **params}
+    if card is not None and card.vendor == "intel":
+        code = "intel_xpu_unavailable" if str(kind) == "xpu" else "intel_cpu_build"
         return code, {"gpu": card.name, **params}
     if card is not None:
         return "intel_unsupported", {"gpu": card.name}

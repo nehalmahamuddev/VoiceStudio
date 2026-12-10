@@ -44,6 +44,8 @@ const STATES = new Set([
   'nvidia_cpu_build',
   'nvidia_cuda_unavailable',
   'nvidia_rocm_build',
+  'intel_cpu_build',
+  'intel_xpu_unavailable',
   'intel_unsupported',
   'kernels_missing',
   'kernels_missing_legacy',
@@ -55,7 +57,9 @@ const OPTIONS = new Set([
   'rocm_variant_linux',
   'rocm_device_access',
   'reinstall_cuda_torch',
+  'reinstall_xpu_torch',
   'update_nvidia_driver',
+  'update_intel_driver',
   'install_matching_torch',
 ]);
 const ENGINE_CODES = new Set([

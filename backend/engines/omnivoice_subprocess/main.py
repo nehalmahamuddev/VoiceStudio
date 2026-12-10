@@ -133,6 +133,9 @@ def _measure_vram_mb() -> float:
             return 0.0
         if torch.cuda.is_available():
             return round(torch.cuda.memory_allocated() / (1024 ** 2), 1)
+        xpu = getattr(torch, "xpu", None)
+        if xpu is not None and xpu.is_available():
+            return round(xpu.memory_allocated() / (1024 ** 2), 1)
         mps = getattr(torch.backends, "mps", None)
         if mps is not None and mps.is_available():
             return round(torch.mps.driver_allocated_memory() / (1024 ** 2), 1)

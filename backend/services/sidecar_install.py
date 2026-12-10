@@ -303,10 +303,23 @@ def _local_build_pins(spec: "SidecarSpec", suffix: str) -> list[str]:
 
 
 def _torch_pin_args(spec: "SidecarSpec") -> list[str]:
-    from core.torch_indexes import UV_PIP_CPU_ARGS, UV_PIP_CU128_ARGS
+    from core.torch_indexes import PYTORCH_XPU_INDEX_URL, UV_PIP_CPU_ARGS, UV_PIP_CU128_ARGS
 
-    if _host_family() == "cuda":
+    family = _host_family()
+    if family == "cuda":
         return _local_build_pins(spec, "+cu128") + list(UV_PIP_CU128_ARGS)
+    if (
+        family == "xpu"
+        and sys.platform in ("win32", "linux")
+        and _host_machine() in ("x86_64", "amd64")
+    ):
+        xpu_index = os.environ.get("OMNIVOICE_TORCH_INDEX") or PYTORCH_XPU_INDEX_URL
+        return _local_build_pins(spec, "+xpu") + [
+            "--extra-index-url",
+            xpu_index,
+            "--index-strategy",
+            "unsafe-best-match",
+        ]
     if sys.platform in ("win32", "linux"):
         return _local_build_pins(spec, "+cpu") + list(UV_PIP_CPU_ARGS)
     return list(spec.torch_pins)

@@ -15,7 +15,7 @@ export const SETUP_CHECK_TIMEOUT_MS = 15_000;
 export function setupProbeUrl(
   lock: string,
   progress: SetupProgress,
-  host: WheelHost & { torchVariant?: 'default' | 'cpu' | 'rocm' | 'cu126' },
+  host: WheelHost & { torchVariant?: 'default' | 'cpu' | 'rocm' | 'cu126' | 'xpu' },
 ): string | null {
   if (!progress.activePackage || !progress.downloadHost) return null;
   const normalized = (name: string) => name.toLowerCase().replace(/[-_.]+/g, '-');
@@ -32,7 +32,9 @@ export function setupProbeUrl(
           ? '/whl/cpu/'
           : host.torchVariant === 'rocm'
             ? '/whl/rocm'
-            : '/whl/cu';
+            : host.torchVariant === 'xpu'
+              ? '/whl/xpu'
+              : '/whl/cu';
       if (!url.pathname.startsWith(path)) return false;
     }
     return (

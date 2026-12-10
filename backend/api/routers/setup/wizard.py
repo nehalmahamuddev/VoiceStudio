@@ -190,6 +190,37 @@ def _amd_unusable_note(torch=None) -> str:
     )
 
 
+def _intel_unusable_note(torch=None) -> str:
+    """Actionable note when an Intel Arc GPU is present but PyTorch cannot drive it."""
+    xpu = cuda = hip = None
+    if torch is not None:
+        try:
+            version = getattr(torch, "version", None)
+            xpu = getattr(version, "xpu", None)
+            if not xpu and "+xpu" in str(getattr(torch, "__version__", "") or ""):
+                xpu = "xpu"
+            cuda = getattr(version, "cuda", None)
+            hip = getattr(version, "hip", None)
+        except Exception:  # noqa: BLE001 - advisory text only
+            xpu = cuda = hip = None
+    if xpu:
+        return (
+            "Intel Arc GPU detected and Intel XPU PyTorch is installed, but "
+            "torch.xpu.is_available() is False. Update your Intel graphics driver "
+            "(and on Linux check /dev/dri permissions and Intel Level Zero)."
+        )
+    build = (
+        "the NVIDIA CUDA build" if cuda
+        else "the AMD ROCm build" if hip
+        else "the CPU-only build"
+    )
+    return (
+        f"Intel Arc GPU detected, but this install's PyTorch is {build}, which "
+        "cannot drive it. Set OMNIVOICE_TORCH_VARIANT=xpu and re-run setup "
+        "(or Repair runtime) to install the Intel XPU build of PyTorch."
+    )
+
+
 def _detect_gpu() -> dict:
     """Best-effort detection of GPU vendor + driver + compute backend."""
     info = {
@@ -330,6 +361,46 @@ def _detect_gpu() -> dict:
                 info["notes"].append(_amd_unusable_note(torch))
         except Exception:
             info["notes"].append("AMD GPU detected but torch not importable.")
+        return info
+
+    # Intel Arc / XPU — native PyTorch XPU or discrete Intel Arc card from OS inventory.
+    try:
+        import torch
+
+        if hasattr(torch, "xpu") and torch.xpu.is_available():
+            info.update({
+                "vendor": "intel",
+                "backend": "xpu",
+                "available": True,
+                "torch_build": "xpu",
+            })
+            try:
+                info["device_name"] = torch.xpu.get_device_name(0)
+            except Exception:
+                info["device_name"] = "Intel Arc GPU"
+            return info
+    except Exception:
+        logger.debug("Intel XPU probe failed", exc_info=True)
+
+    try:
+        from core.gpu_inventory import detect_host_gpus, discrete_candidates
+
+        intel_gpu = next(
+            (g for g in discrete_candidates(detect_host_gpus()) if g.vendor == "intel"),
+            None,
+        )
+    except Exception:
+        intel_gpu = None
+    if intel_gpu is not None:
+        info["vendor"] = "intel"
+        info["device_name"] = intel_gpu.name[:120]
+        info["backend"] = "cpu"
+        try:
+            import torch
+
+            info["notes"].append(_intel_unusable_note(torch))
+        except Exception:
+            info["notes"].append("Intel Arc GPU detected but torch not importable.")
         return info
 
     # Fallback — no nvidia-smi/rocm-smi but torch might still see CUDA
@@ -776,6 +847,16 @@ def preflight():
         gpu_detail = f"{gpu['device_name']} — ROCm not configured"
         gpu_fix = (
             " ".join(gpu["notes"] or [_amd_unusable_note()])
+            + " The app works on CPU otherwise (slower)."
+        )
+    elif gpu["vendor"] == "intel" and gpu["available"]:
+        gpu_status, gpu_fix = "pass", None
+        gpu_detail = f"{gpu['device_name']} — Intel XPU ready"
+    elif gpu["vendor"] == "intel":
+        gpu_status = "warn"
+        gpu_detail = f"{gpu['device_name']} — Intel XPU not configured"
+        gpu_fix = (
+            " ".join(gpu["notes"] or [_intel_unusable_note()])
             + " The app works on CPU otherwise (slower)."
         )
     elif gpu["available"]:

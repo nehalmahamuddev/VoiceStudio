@@ -1864,9 +1864,10 @@ class PyTorchWhisperBackend(ASRBackend):
     id = "pytorch-whisper"
     display_name = "PyTorch Whisper (CUDA / CPU via transformers pipeline)"
     # Pure transformers pipeline → runs wherever torch does. A ROCm (HIP)
-    # torch answers torch.cuda, so get_best_device() hands it the AMD GPU;
-    # _auto_detect already prefers this engine on ROCm hosts.
-    gpu_compat = ("cuda", "rocm", "mps", "cpu")
+    # torch answers torch.cuda, and Intel Arc answers torch.xpu, so
+    # get_best_device() hands it the GPU; _auto_detect prefers this engine on
+    # ROCm and Intel XPU hosts where stock CTranslate2 is CPU-only.
+    gpu_compat = ("cuda", "rocm", "xpu", "mps", "cpu")
 
     @classmethod
     def runtime_gpu_compat(cls):
@@ -2026,7 +2027,11 @@ class PyTorchWhisperBackend(ASRBackend):
             raise ImportError(f"PyTorch Whisper could not load Transformers pipeline: {exc}") from exc
         model_name = self._resolved_model_name()
         device = self._pick_device(model_name)
-        asr_dtype = torch.float16 if str(device).startswith("cuda") else torch.float32
+        asr_dtype = (
+            torch.float16 if str(device).startswith("cuda")
+            else torch.bfloat16 if str(device).startswith("xpu")
+            else torch.float32
+        )
         logger.info(
             "PyTorchWhisperBackend: loading standalone ASR pipeline %s on %s",
             model_name, device,
@@ -3541,6 +3546,18 @@ def _rocm_torch() -> bool:
         return False
 
 
+def _xpu_available() -> bool:
+    """True when an Intel XPU device is usable via PyTorch."""
+    if _gpu_probe_skipped():
+        return False
+    try:
+        import torch
+
+        return bool(hasattr(torch, "xpu") and torch.xpu.is_available())
+    except Exception:  # noqa: BLE001 — no torch / no XPU
+        return False
+
+
 def _gpu_probe_skipped() -> bool:
     """Whether this process runs on an explicit CPU choice (#4006).
 
@@ -3625,10 +3642,12 @@ def _auto_detect() -> str:
 
     if windows_hip_installed() and _ctranslate2_cuda_ok() and _probe_available(FasterWhisperBackend):
         return "faster-whisper"
-    # Generic/Linux HIP still cannot use stock NVIDIA CT2 (#1529).
+    # Generic/Linux HIP and Intel XPU cannot use stock NVIDIA CT2 (#1529).
     # pytorch-whisper is a pure transformers pipeline riding torch itself,
-    # so it genuinely uses the HIP GPU there.
-    if _rocm_torch() and _cuda_reported_available() and _probe_available(PyTorchWhisperBackend):
+    # so it genuinely uses the HIP or Intel XPU GPU there.
+    if (
+        (_rocm_torch() and _cuda_reported_available()) or _xpu_available()
+    ) and _probe_available(PyTorchWhisperBackend):
         return "pytorch-whisper"
     if _probe_available(WhisperXBackend):
         return "whisperx"

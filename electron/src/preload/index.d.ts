@@ -78,7 +78,7 @@ export interface BackendStatus {
   /** Detected hardware and the PyTorch build the runtime install will pick (setup screen). */
   setupHardware?: {
     gpu?: string;
-    build: 'metal' | 'cuda' | 'rocm' | 'cpu';
+    build: 'metal' | 'cuda' | 'rocm' | 'xpu' | 'cpu';
     reason?: 'no_nvidia' | 'windows_arm' | 'explicit';
   };
   /** A prior explicit install stopped after creating its resumable project/cache. */

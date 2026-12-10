@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process';
 import { cpus } from 'node:os';
-import { primeTorchVariantProbe, resolveTorchVariant } from './runtime-project';
+import { intelXpuCard, primeTorchVariantProbe, resolveTorchVariant } from './runtime-project';
 
 export interface SetupHardware {
   gpu?: string;
-  build: 'metal' | 'cuda' | 'rocm' | 'cpu';
+  build: 'metal' | 'cuda' | 'rocm' | 'xpu' | 'cpu';
   reason?: 'no_nvidia' | 'windows_arm' | 'explicit';
 }
 
@@ -13,6 +13,8 @@ export interface SetupHardwareProbe {
   platform?: NodeJS.Platform;
   arch?: string;
   hasNvidia?: () => boolean;
+  hasIntelXpu?: () => boolean;
+  intelGpuName?: () => string | undefined;
   cpuModel?: () => string | undefined;
   /** Resolves the raw `nvidia-smi` name output, or rejects. */
   nvidiaSmi?: () => Promise<string>;
@@ -55,9 +57,22 @@ export async function detectSetupHardware(
       return { ...(gpu ? { gpu } : {}), build: 'metal' };
     }
     if (platform !== 'linux' && platform !== 'win32') return undefined;
-    if (!probe.hasNvidia) await primeTorchVariantProbe(platform, arch);
-    const choice = resolveTorchVariant(env, platform, arch, probe.hasNvidia);
+    if (!probe.hasNvidia && !probe.hasIntelXpu) await primeTorchVariantProbe(platform, arch);
+    const choice = resolveTorchVariant(
+      env,
+      platform,
+      arch,
+      probe.hasNvidia,
+      undefined,
+      probe.hasIntelXpu,
+    );
     if (choice.variant === 'rocm') return { build: 'rocm' };
+    if (choice.variant === 'xpu') {
+      const gpu = sanitizeGpuName(
+        (probe.intelGpuName ?? (() => intelXpuCard({ platform, env }).gpu))(),
+      );
+      return { ...(gpu ? { gpu } : {}), build: 'xpu' };
+    }
     if (choice.variant === 'cpu') {
       const reason = choice.explicit
         ? 'explicit'

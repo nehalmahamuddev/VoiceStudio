@@ -154,11 +154,15 @@ export function SetupHardware({ hardware }: { hardware: BackendStatus['setupHard
           : t('setup.hardware_cuda_unnamed')
         : build === 'rocm'
           ? t('setup.hardware_rocm')
-          : reason === 'windows_arm'
-            ? t('setup.hardware_cpu_windows_arm')
-            : reason === 'explicit'
-              ? t('setup.hardware_cpu_explicit')
-              : t('setup.hardware_cpu_no_nvidia');
+          : build === 'xpu'
+            ? gpu
+              ? t('setup.hardware_xpu', { gpu })
+              : t('setup.hardware_xpu_unnamed')
+            : reason === 'windows_arm'
+              ? t('setup.hardware_cpu_windows_arm')
+              : reason === 'explicit'
+                ? t('setup.hardware_cpu_explicit')
+                : t('setup.hardware_cpu_no_nvidia');
   return (
     <p
       data-testid="setup-hardware"

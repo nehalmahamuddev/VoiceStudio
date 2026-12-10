@@ -53,6 +53,66 @@ for _stream in (sys.stdout, sys.stderr):
 ROCM_TORCH_INDEX = "https://download.pytorch.org/whl/rocm7.1"
 ROCM_TORCH_PINS = ("torch==2.10.0", "torchaudio==2.10.0", "torchvision==0.25.0")
 
+XPU_TORCH_INDEX = "https://download.pytorch.org/whl/xpu"
+XPU_TORCH_PINS = ("torch==2.10.0+xpu", "torchaudio==2.10.0+xpu", "torchvision==0.25.0+xpu")
+
+
+def _xpu_opt_in(environ=os.environ):
+    """Wheel index to use when Intel XPU was requested through the environment; otherwise None."""
+    wanted = environ.get("OMNIVOICE_TORCH_VARIANT", "")
+    if wanted.strip().lower() == "xpu":
+        return environ.get("OMNIVOICE_TORCH_INDEX") or XPU_TORCH_INDEX
+    return None
+
+
+def _installed_torch_is_xpu():
+    """Ask a fresh interpreter: this process may already hold the old torch."""
+    probe = (
+        "import torch, sys; sys.exit(0 if (getattr(torch.version, 'xpu', None) "
+        "or '+xpu' in str(getattr(torch, '__version__', ''))) else 1)"
+    )
+    try:
+        return subprocess.call(
+            [sys.executable, "-c", probe],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ) == 0
+    except OSError:
+        return False
+
+
+def xpu_torch_reinstall_cmd(index_url, python=None):
+    """Build the uv argv that reinstalls only torch packages with Intel XPU wheels."""
+    names = [pin.split("==", 1)[0] for pin in XPU_TORCH_PINS]
+    return [
+        "uv", "pip", "install",
+        "--python", python if python else sys.executable,
+        *(arg for name in names for arg in ("--reinstall-package", name)),
+        *XPU_TORCH_PINS,
+        "--extra-index-url", index_url,
+        "--index-strategy", "unsafe-best-match",
+    ]
+
+
+def _ensure_xpu_torch():
+    """Replace the default/CPU torch with the Intel XPU build when requested; never fatal."""
+    index_url = _xpu_opt_in()
+    if not index_url:
+        return
+    if _installed_torch_is_xpu():
+        print("✓ torch in this environment already targets Intel XPU; nothing to swap")
+        return
+    print(f"⚙ OMNIVOICE_TORCH_VARIANT=xpu set: fetching Intel XPU wheels from {index_url} ...")
+    try:
+        subprocess.check_call(xpu_torch_reinstall_cmd(index_url))
+    except (OSError, subprocess.CalledProcessError) as err:
+        print(f"⚠ Could not switch to Intel XPU wheels ({err}); leaving the stock torch in place")
+        return
+    if not _installed_torch_is_xpu():
+        print("⚠ The installed torch has no Intel XPU support; check OMNIVOICE_TORCH_INDEX")
+        return
+    print("✓ Intel XPU wheels are now installed")
+
 
 def _rocm_opt_in(environ=os.environ):
     """Wheel index to use when ROCm was requested through the environment; otherwise None."""
@@ -252,9 +312,12 @@ def main(argv=None):
     if sys.platform == "darwin":
         return
 
-    # ── Step 2: AMD wheels on Linux, when requested ───────────────────────
+    # ── Step 2: AMD / Intel GPU wheels, when requested ────────────────────
     if sys.platform.startswith("linux"):
         _ensure_rocm_torch()
+    if sys.platform in ("win32", "linux") and _xpu_opt_in() is not None:
+        _ensure_xpu_torch()
+        return
 
     compat_dir = _find_compat_dir()
     if compat_dir is None:

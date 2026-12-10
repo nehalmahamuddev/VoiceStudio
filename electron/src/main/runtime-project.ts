@@ -4,9 +4,17 @@ import {
   windowsRocmSyncArgs,
   legacyNvidiaCard,
   primeLegacyNvidiaProbe,
+  intelXpuDriverPresent,
+  intelXpuCard,
+  primeIntelXpuProbe,
 } from '../../scripts/torch-variant.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
-export { nvidiaDriverPresent, cudaOnlyPackages } from '../../scripts/torch-variant.mjs';
+export {
+  nvidiaDriverPresent,
+  intelXpuDriverPresent,
+  intelXpuCard,
+  cudaOnlyPackages,
+} from '../../scripts/torch-variant.mjs';
 import { inspectRuntimeInterpreter } from './runtime-interpreter';
 import { RuntimeLaunchRefusedError, runtimeLaunchRefusal } from './runtime-launch-refusal';
 import { WINDOWS_ROCM_IMPORT_TIMEOUT_MS } from './runtime-probe';
@@ -177,6 +185,76 @@ export const LEGACY_CUDA_ARGS = [
   '--index-strategy',
   'unsafe-best-match',
 ] as const;
+/**
+ * Intel XPU PyTorch for Intel Arc GPUs (Alchemist/Battlemage/Core Ultra Arc) on
+ * Linux and Windows x64. Installed as an overlay like the CPU and cu126 builds,
+ * so the lock and Docker images stay on cu128. Pins are kept equal to the
+ * `torch==` constraints in pyproject.toml by
+ * tests/test_rocm_torch_pins_match_pyproject.py.
+ */
+export const XPU_TORCH_INDEX = 'https://download.pytorch.org/whl/xpu';
+export const XPU_TORCH_PINS = [
+  'torch==2.10.0+xpu',
+  'torchaudio==2.10.0+xpu',
+  'torchvision==0.25.0+xpu',
+] as const;
+export const XPU_TORCH_ARGS = [
+  '--extra-index-url',
+  XPU_TORCH_INDEX,
+  '--index-strategy',
+  'unsafe-best-match',
+] as const;
+export const XPU_TORCH_PROBE_PREFIX = 'VOICESTUDIO_XPU_PROBE=';
+/** Confirms the freshly installed +xpu torch can run real work on Intel Arc. */
+export const XPU_TORCH_PROBE = [
+  'import json',
+  "r = {'ok': False, 'reason': 'probe did not run'}",
+  'try:',
+  '    import torch',
+  "    has_xpu = bool(getattr(torch.version, 'xpu', None)) or '+xpu' in str(getattr(torch, '__version__', ''))",
+  '    if not has_xpu:',
+  "        r = {'ok': False, 'reason': 'the installed PyTorch has no Intel XPU support'}",
+  "    elif not (hasattr(torch, 'xpu') and torch.xpu.is_available()):",
+  "        r = {'ok': False, 'reason': 'torch.xpu.is_available() is False (update Intel graphics driver)'}",
+  '    else:',
+  "        a = torch.ones((16, 16), device='xpu')",
+  '        if round((a @ a).sum().item()) != 16 ** 3:',
+  "            r = {'ok': False, 'reason': 'Intel XPU returned an unexpected result'}",
+  '        else:',
+  "            r = {'ok': True, 'reason': ''}",
+  'except Exception as exc:',
+  "    r = {'ok': False, 'reason': type(exc).__name__ + ' while checking Intel XPU'}",
+  "print('" + XPU_TORCH_PROBE_PREFIX + "' + json.dumps(r), flush=True)",
+  'import os',
+  'os._exit(0)',
+].join('\n');
+export function parseXpuTorchProbe(output: string | void): { ok: boolean; reason: string } {
+  const line = (output || '')
+    .split(/\r?\n/)
+    .findLast((candidate) => candidate.startsWith(XPU_TORCH_PROBE_PREFIX));
+  if (!line) return { ok: false, reason: 'the Intel XPU check produced no result' };
+  try {
+    const parsed = JSON.parse(line.slice(XPU_TORCH_PROBE_PREFIX.length)) as {
+      ok?: unknown;
+      reason?: unknown;
+    };
+    return { ok: parsed.ok === true, reason: String(parsed.reason ?? '').slice(0, 300) };
+  } catch {
+    return { ok: false, reason: 'the Intel XPU check result was unreadable' };
+  }
+}
+/** Exits non-zero unless the installed torch is an Intel XPU build. */
+export const XPU_EXPLICIT_PROBE =
+  "import torch, sys; sys.exit(0 if (getattr(torch.version, 'xpu', None) or '+xpu' in str(getattr(torch, '__version__', ''))) else 1)";
+export const XPU_EXPLICIT_PROBE_FAILURE =
+  'The Intel XPU setup installed a PyTorch build without XPU support. Check that ' +
+  'OMNIVOICE_TORCH_INDEX points at an XPU wheel index, then run setup again.';
+export function xpuTorchApplies(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): boolean {
+  return (platform === 'linux' || platform === 'win32') && arch === 'x64';
+}
 /** Why the last legacy-CUDA install fell back to CPU; read by the backend's GPU report. */
 export const LEGACY_CUDA_FALLBACK_MARKER = '.runtime-torch-fallback';
 export const LEGACY_CUDA_PROBE_PREFIX = 'VOICESTUDIO_LEGACY_CUDA_PROBE=';
@@ -252,12 +330,18 @@ export async function primeTorchVariantProbe(
   arch: string = process.arch,
   hasNvidia: () => boolean = () => nvidiaDriverPresent(platform),
   prime: () => Promise<unknown> = () => primeLegacyNvidiaProbe(),
+  hasIntelDriver: () => boolean = () => intelXpuDriverPresent(platform),
+  primeIntel: () => Promise<unknown> = () => primeIntelXpuProbe({ platform }),
 ): Promise<void> {
   if (!cpuTorchApplies(platform, arch) || (platform === 'win32' && arch === 'arm64')) return;
   // `auto` and an empty value still reach the sync reader in resolveTorchVariant.
   const requested = process.env.OMNIVOICE_TORCH_VARIANT?.trim().toLowerCase();
   if (requested && requested !== 'auto') return;
-  if (hasNvidia()) await prime();
+  if (hasNvidia()) {
+    await prime();
+  } else if (xpuTorchApplies(platform, arch) && hasIntelDriver()) {
+    await primeIntel();
+  }
 }
 
 /** Windows on ARM runs the x64 interpreter: PyTorch ships no win_arm64 torchaudio. */
@@ -429,7 +513,7 @@ export function runtimePython(root: string, platform = process.platform): string
     : join(root, '.venv', 'bin', 'python');
 }
 
-export type TorchVariant = 'default' | 'cpu' | 'rocm' | 'cu126';
+export type TorchVariant = 'default' | 'cpu' | 'rocm' | 'cu126' | 'xpu';
 export interface TorchChoice {
   variant: TorchVariant;
   /** True when pinned via OMNIVOICE_TORCH_VARIANT; false when inferred from the host. */
@@ -446,11 +530,13 @@ export function cpuTorchApplies(platform: NodeJS.Platform, arch: string): boolea
 
 /**
  * Pick the PyTorch flavour to install. `OMNIVOICE_TORCH_VARIANT` =
- * `cuda` | `cpu` | `rocm` | `auto` (default). Auto installs the CPU build on
- * Linux/Windows x64 hosts with no NVIDIA driver (no multi-GB CUDA download) and
- * always on Windows on ARM; every other host keeps the lock's default wheels
- * (macOS: PyPI MPS/CPU, Linux arm64: PyPI CPU). NVIDIA hosts whose cards are all
- * below compute capability 7.0 get the CUDA 12.6 build (`cu126`) instead.
+ * `cuda` | `cpu` | `rocm` | `xpu` | `auto` (default). Auto installs the Intel
+ * XPU build on Linux/Windows x64 hosts with a supported Intel Arc GPU, the CPU
+ * build on Linux/Windows x64 hosts with no NVIDIA/Intel Arc GPU (no multi-GB
+ * CUDA download) and always on Windows on ARM; every other host keeps the
+ * lock's default wheels (macOS: PyPI MPS/CPU, Linux arm64: PyPI CPU). NVIDIA
+ * hosts whose cards are all below compute capability 7.0 get the CUDA 12.6
+ * build (`cu126`) instead.
  */
 export function resolveTorchVariant(
   env: NodeJS.ProcessEnv = process.env,
@@ -458,17 +544,25 @@ export function resolveTorchVariant(
   arch: string = process.arch,
   hasNvidia: () => boolean = () => nvidiaDriverPresent(platform),
   legacyNvidia: () => boolean = () => legacyNvidiaCard().legacy,
+  hasIntelXpu: () => boolean = () =>
+    intelXpuDriverPresent(platform) && intelXpuCard({ platform, env }).supported,
 ): TorchChoice {
   const raw = env.OMNIVOICE_TORCH_VARIANT?.trim().toLowerCase() ?? '';
   windowsRocmSelected(raw, platform, arch);
   if (raw === 'rocm' && rocmTorchApplies(platform)) return { variant: 'rocm', explicit: true };
+  if (raw === 'xpu' && xpuTorchApplies(platform, arch)) return { variant: 'xpu', explicit: true };
   if (raw === 'cuda' || raw === 'default') return { variant: 'default', explicit: true };
   if (raw === 'cpu') {
     return { variant: cpuTorchApplies(platform, arch) ? 'cpu' : 'default', explicit: true };
   }
   if (!cpuTorchApplies(platform, arch)) return { variant: 'default', explicit: false };
   if (platform === 'win32' && arch === 'arm64') return { variant: 'cpu', explicit: false };
-  if (!hasNvidia()) return { variant: 'cpu', explicit: false };
+  if (!hasNvidia()) {
+    if (xpuTorchApplies(platform, arch) && hasIntelXpu()) {
+      return { variant: 'xpu', explicit: false };
+    }
+    return { variant: 'cpu', explicit: false };
+  }
   // Pre-Volta cards (GTX 900/1000) need the cu126 wheels (#4242). An explicit
   // `cuda` request above keeps the lock's cu128 build as the opt-out.
   return { variant: legacyNvidia() ? 'cu126' : 'default', explicit: false };
@@ -527,6 +621,7 @@ async function dependencyStamp(
   if (variant === 'rocm') hash.update(':torch=rocm');
   if (variant === 'cpu') hash.update(':torch=cpu');
   if (variant === 'cu126') hash.update(':torch=cu126');
+  if (variant === 'xpu') hash.update(':torch=xpu');
   if (windowsRocmSelected(variant)) hash.update(await windowsRocmStamp(bundle));
   for (const file of ['pyproject.toml', 'uv.lock']) hash.update(await readFile(join(bundle, file)));
   return hash.digest('hex');
@@ -1063,7 +1158,9 @@ export async function runtimeCompatible(bundle: string, project: string): Promis
           // inferred CPU hosts, wrong for an explicit ROCm or CPU request, and
           // wrong for a pre-Volta card that needs the cu126 build (#4242).
           ((choice) =>
-            choice.variant !== 'cu126' && (!choice.explicit || choice.variant === 'default'))(
+            choice.variant !== 'cu126' &&
+            choice.variant !== 'xpu' &&
+            (!choice.explicit || choice.variant === 'default'))(
             resolveTorchVariant(),
           )
         : (await acceptedStamps(bundle)).includes(marker)) &&
@@ -1839,7 +1936,8 @@ export async function installRuntime(
   const cpuTorch = torch.variant === 'cpu';
   const linuxRocm = process.platform === 'linux' && torch.variant === 'rocm';
   const legacyCuda = torch.variant === 'cu126';
-  const overlayTorch = cpuTorch || linuxRocm || legacyCuda;
+  const xpuTorch = torch.variant === 'xpu';
+  const overlayTorch = cpuTorch || linuxRocm || legacyCuda || xpuTorch;
   // A failed native import may leave distribution metadata intact, so uv's
   // ordinary sync would otherwise consider the broken wheel already satisfied.
   const torchPackages: readonly string[] = RUNTIME_REPAIR_PACKAGES;
@@ -2034,6 +2132,78 @@ export async function installRuntime(
       await writeFile(join(project, LEGACY_CUDA_FALLBACK_MARKER), legacyFallback);
     }
   }
+  if (xpuTorch) {
+    const xpuIndex = process.env.OMNIVOICE_TORCH_INDEX || XPU_TORCH_INDEX;
+    const xpuArgs = [
+      '--extra-index-url',
+      xpuIndex,
+      '--index-strategy',
+      'unsafe-best-match',
+    ];
+    try {
+      await retryDownload(() =>
+        run(
+          uv!,
+          [
+            'pip',
+            'install',
+            '--python',
+            runtimePython(project),
+            ...repairPackages
+              .filter((name) => torchPackages.includes(name))
+              .flatMap((name) => ['--reinstall-package', name]),
+            ...XPU_TORCH_PINS,
+            ...xpuArgs,
+          ],
+          project,
+          env,
+        ),
+      );
+      signal.throwIfAborted();
+      if (!torch.explicit) {
+        const verdict = parseXpuTorchProbe(
+          await run(runtimePython(project), ['-c', XPU_TORCH_PROBE], project, env, {
+            timeoutMs: CANARY_TIMEOUT_MS,
+            quiet: true,
+          }).catch((error: { stdout?: string }) => error?.stdout),
+        );
+        if (!verdict.ok) legacyFallback = verdict.reason;
+      }
+    } catch (error) {
+      signal.throwIfAborted();
+      if (torch.explicit) throw error;
+      legacyFallback = `the Intel XPU PyTorch install failed: ${String((error as Error)?.message ?? error).slice(0, 200)}`;
+    }
+    if (legacyFallback) {
+      legacyFallback = scrubText(legacyFallback).slice(0, 300);
+      downloads.log?.(
+        `Intel XPU PyTorch build rejected (${legacyFallback}); using the CPU build.`,
+      );
+      await retryDownload(() =>
+        run(
+          uv!,
+          [
+            'pip',
+            'install',
+            '--python',
+            runtimePython(project),
+            '--reinstall-package',
+            'torch',
+            '--reinstall-package',
+            'torchaudio',
+            '--reinstall-package',
+            'torchvision',
+            ...CPU_TORCH_PINS,
+            ...CPU_TORCH_ARGS,
+          ],
+          project,
+          env,
+        ),
+      );
+      signal.throwIfAborted();
+      await writeFile(join(project, LEGACY_CUDA_FALLBACK_MARKER), legacyFallback);
+    }
+  }
   if (windowsRocm) {
     await retryDownload(() =>
       run(runtimePython(project), ['-m', WINDOWS_ROCM_MODULE, '--uv', uv], project, env),
@@ -2092,6 +2262,13 @@ export async function installRuntime(
         await run(runtimePython(project), ['-c', ROCM_TORCH_PROBE], project);
       } catch {
         throw new Error(ROCM_TORCH_PROBE_FAILURE);
+      }
+    }
+    if (torch.variant === 'xpu' && torch.explicit) {
+      try {
+        await run(runtimePython(project), ['-c', XPU_EXPLICIT_PROBE], project);
+      } catch {
+        throw new Error(XPU_EXPLICIT_PROBE_FAILURE);
       }
     }
   }

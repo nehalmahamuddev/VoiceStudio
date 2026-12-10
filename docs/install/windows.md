@@ -108,8 +108,8 @@ installs the small CPU build of PyTorch instead of the multi-GB CUDA one, so
 the download is much smaller and needs about 5 GiB free instead of 9 GiB. For
 the best experience on a CPU, pick a light voice engine (KittenTTS,
 Supertonic-3, PocketTTS) and a small Whisper model in the Model Catalogue; the
-setup screen lists them as its CPU preset. Set `OMNIVOICE_TORCH_VARIANT=cuda`
-(or `cpu`) before launching to override the detection.
+setup screen lists them as its CPU preset. Set `OMNIVOICE_TORCH_VARIANT=cuda`,
+`xpu`, `rocm`, or `cpu` before launching to override the detection.
 Source setup (`bun run setup:api`) also selects locked CPU wheels when NVIDIA
 is absent. See [CPU setup and overrides](../../electron/README.md#running-without-a-gpu).
 
@@ -170,12 +170,17 @@ Unsupported community alternative: a WSL2 distro with ROCm 7.2.4 and AMD's
 `librocdxg` bridge, validated on an RX 7800 XT with the `v0.5.6` tag, is
 recorded in [wsl-amd-rocm.md](wsl-amd-rocm.md).
 
-**Intel Arc GPUs (XPU) — experimental.** The Windows install does not ship the
-Intel XPU build of PyTorch, so out of the box an Arc card is not used. If you run
-VoiceStudio with a PyTorch `+xpu` build, the main OmniVoice engine and PyTorch
-Whisper ASR run on the card. Engines that install their own PyTorch (CosyVoice,
-VoxCPM2, IndexTTS and similar) still run on the CPU. Two Windows driver quirks
-are handled for you:
+**Intel Arc GPUs (XPU).** On Windows x64 machines with an Intel Arc GPU and the
+Intel oneAPI Level Zero runtime (`ze_loader.dll`, shipped with current Intel
+Arc graphics drivers) and no NVIDIA driver, both packaged setup and source setup
+(`bun run setup:api`) automatically install PyTorch's official `+xpu` wheels
+(`https://download.pytorch.org/whl/xpu`) and verify XPU execution before marking
+the runtime ready (falling back to CPU wheels if the card or driver cannot pass
+the check). You can also force it explicitly with `OMNIVOICE_TORCH_VARIANT=xpu`
+(or opt out with `OMNIVOICE_TORCH_VARIANT=cpu`). The main OmniVoice engine
+(`bfloat16`), PyTorch Whisper ASR (preferred automatically on XPU hosts), and
+XPU-capable sidecar installs run on the card. Three Windows driver quirks are
+handled for you:
 
 - Integrated Arc (Lunar Lake 130V/140V) is detected through the device
   property `is_integrated_gpu`, which PyTorch documents from 2.13 (absent from

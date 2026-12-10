@@ -74,3 +74,12 @@ UV_PIP_ROCM_ARGS: tuple[str, ...] = (
     "--index-strategy",
     "unsafe-best-match",
 )
+
+PYTORCH_XPU_INDEX_URL = "https://download.pytorch.org/whl/xpu"
+XPU_TORCH_PINS: tuple[str, ...] = ("torch==2.10.0+xpu", "torchaudio==2.10.0+xpu")
+UV_PIP_XPU_ARGS: tuple[str, ...] = (
+    "--extra-index-url",
+    PYTORCH_XPU_INDEX_URL,
+    "--index-strategy",
+    "unsafe-best-match",
+)

@@ -38,11 +38,15 @@ SCRIPT = f"""
 import sys
 import torch
 print({STARTED_MARK!r}, flush=True)
-if not torch.cuda.is_available():
+if torch.cuda.is_available():
+    target = "cuda"
+elif hasattr(torch, "xpu") and torch.xpu.is_available():
+    target = "xpu"
+else:
     print({NO_GPU_MARK!r}, flush=True)
     sys.exit(0)
 try:
-    a = torch.ones((64, 64), device="cuda")
+    a = torch.ones((64, 64), device=target)
     if round((a @ a).sum().item()) != 64 ** 3:
         raise RuntimeError("the GPU returned a wrong result")
 except Exception as exc:
@@ -75,7 +79,8 @@ def _user_chose_device() -> bool:
 def _nothing_to_test(torch) -> bool:
     version = getattr(torch, "version", None)
     hip = getattr(version, "hip", None)
-    if not hip and not getattr(version, "cuda", None):
+    xpu = getattr(version, "xpu", None) or "+xpu" in str(getattr(torch, "__version__", "") or "")
+    if not hip and not getattr(version, "cuda", None) and not xpu:
         return True  # A CPU or Apple build.
     # Its Python needs a DLL search path first, and setup runs its own smoke test.
     return bool(hip) and sys.platform == "win32"

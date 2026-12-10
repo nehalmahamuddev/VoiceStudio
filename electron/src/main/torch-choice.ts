@@ -9,7 +9,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { renameSyncWithRetry } from './rename-retry';
-import { rocmTorchApplies } from './runtime-project';
+import { rocmTorchApplies, xpuTorchApplies } from './runtime-project';
 
 const KEY = 'OMNIVOICE_TORCH_VARIANT';
 const ASSIGNMENT = new RegExp(`^\\s*(?:export\\s+)?${KEY}\\s*=(.*)$`);
@@ -123,7 +123,11 @@ export function rememberTorchVariant(
       if (saved !== 'rocm' && rocmTorchApplies(platform)) {
         writeLines(path, [...lines.filter((line) => !ASSIGNMENT.test(line)), `${KEY}=rocm`]);
       }
-    } else if ((saved === 'rocm' || saved === 'cpu') && saved !== choice) {
+    } else if (choice === 'xpu') {
+      if (saved !== 'xpu' && xpuTorchApplies(platform)) {
+        writeLines(path, [...lines.filter((line) => !ASSIGNMENT.test(line)), `${KEY}=xpu`]);
+      }
+    } else if ((saved === 'rocm' || saved === 'xpu' || saved === 'cpu') && saved !== choice) {
       writeLines(
         path,
         lines.filter((line) => !ASSIGNMENT.test(line)),

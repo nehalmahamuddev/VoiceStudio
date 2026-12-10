@@ -172,7 +172,12 @@ def pick_for_build(gpus: tuple[HostGPU, ...], build_kind: str | None) -> HostGPU
     "the first discrete card" blamed the wrong vendor for half of mixed hosts.
     """
     cands = discrete_candidates(gpus)
-    order = ("amd", "nvidia", "intel") if build_kind == "rocm" else ("nvidia", "amd", "intel")
+    if build_kind == "rocm":
+        order = ("amd", "nvidia", "intel")
+    elif build_kind == "xpu":
+        order = ("intel", "nvidia", "amd")
+    else:
+        order = ("nvidia", "amd", "intel")
     for vendor in order:
         for g in cands:
             if g.vendor == vendor:

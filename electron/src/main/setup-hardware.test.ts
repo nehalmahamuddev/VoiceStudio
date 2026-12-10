@@ -42,10 +42,28 @@ describe('detectSetupHardware', () => {
       }),
     ).toEqual({ build: 'cuda' });
   });
-  it('falls back to CPU without NVIDIA', async () => {
+  it('falls back to CPU without NVIDIA or Intel Arc', async () => {
     expect(
-      await detectSetupHardware({ platform: 'linux', arch: 'x64', env: {}, hasNvidia: () => false }),
+      await detectSetupHardware({
+        platform: 'linux',
+        arch: 'x64',
+        env: {},
+        hasNvidia: () => false,
+        hasIntelXpu: () => false,
+      }),
     ).toEqual({ build: 'cpu', reason: 'no_nvidia' });
+  });
+  it('names an Intel Arc GPU with XPU', async () => {
+    expect(
+      await detectSetupHardware({
+        platform: 'win32',
+        arch: 'x64',
+        env: {},
+        hasNvidia: () => false,
+        hasIntelXpu: () => true,
+        intelGpuName: () => 'Intel(R) Arc(TM) A750 Graphics',
+      }),
+    ).toEqual({ gpu: 'Intel(R) Arc(TM) A750 Graphics', build: 'xpu' });
   });
   it('reports Windows on Arm', async () => {
     expect(await detectSetupHardware({ platform: 'win32', arch: 'arm64', env: {} })).toEqual({
